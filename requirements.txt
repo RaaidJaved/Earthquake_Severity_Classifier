@@ -1,0 +1,8 @@
+# Inference-only dependencies for Vercel Hobby (< 250 MB unzipped).
+# NEVER add pandas, optuna, mlflow, psycopg2, sqlalchemy, matplotlib, or uvicorn here.
+# Core ML versions MUST match requirements-train.txt exactly for joblib compatibility.
+fastapi==0.162.0
+pydantic==2.14.1
+scikit-learn==1.9.1
+numpy==2.4.6
+joblib==1.6.0

@@ -1,0 +1,42 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets & local environment (NEVER commit)
+.env
+.env.*
+!.env.example
+
+# Local databases, caches & experiment artifacts
+*.db
+*.sqlite
+*.sqlite3
+.cache/
+mlruns/
+mlartifacts/
+artifacts/
+
+# Testing & linting caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Packaging / build
+dist/
+build/
+*.egg-info/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

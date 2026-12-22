@@ -1,0 +1,6 @@
+# Local development server, testing, and linting dependencies.
+-r requirements.txt
+uvicorn==0.56.0
+pytest==9.2.0
+httpx>=0.27.0
+ruff>=0.6.0

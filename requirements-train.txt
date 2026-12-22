@@ -1,0 +1,15 @@
+# Training, database extraction, Optuna HPO, plotting, and Databricks MLflow dependencies.
+# Do NOT install these in Vercel serverless runtime.
+# Core ML versions MUST match requirements.txt exactly for joblib compatibility.
+scikit-learn==1.9.1
+numpy==2.4.6
+joblib==1.6.0
+pandas==3.1.0
+SQLAlchemy==2.1.10
+psycopg2-binary==2.9.13
+optuna==5.1.0
+mlflow==3.18.0
+databricks-sdk==0.173.0
+matplotlib==3.11.2
+python-dotenv==1.2.4
+pydantic-settings==2.16.1
