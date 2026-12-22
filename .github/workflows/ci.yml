@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-test-and-bundle-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Validate inference-only requirements.txt firewall
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          from src.config import INFERENCE_ALLOWED_PACKAGES, INFERENCE_BANNED_PACKAGES, MAX_MODEL_ARTIFACT_MB
+
+          req_path = Path("requirements.txt")
+          found = set()
+          for raw in req_path.read_text(encoding="utf-8").splitlines():
+              line = raw.split("#", 1)[0].strip()
+              if not line:
+                  continue
+              pkg = re.split(r"[=<>!~\[]", line, maxsplit=1)[0].strip().lower().replace("_", "-")
+              found.add(pkg)
+
+          banned_hits = sorted(found & INFERENCE_BANNED_PACKAGES)
+          unexpected = sorted(found - INFERENCE_ALLOWED_PACKAGES)
+          if banned_hits:
+              raise SystemExit(f"Banned training package(s) in requirements.txt: {banned_hits}")
+          if unexpected:
+              raise SystemExit(f"Unexpected package(s) in requirements.txt: {unexpected}")
+
+          model_path = Path("models/clf.joblib")
+          if model_path.exists():
+              size_mb = model_path.stat().st_size / (1024 * 1024)
+              print(f"models/clf.joblib size: {size_mb:.2f} MB (limit {MAX_MODEL_ARTIFACT_MB:.0f} MB)")
+              if size_mb >= MAX_MODEL_ARTIFACT_MB:
+                  raise SystemExit(f"Model artifact exceeds {MAX_MODEL_ARTIFACT_MB} MB limit.")
+
+          print(f"Inference requirements verified: {sorted(found)}")
+          PY
+
+      - name: Check unzipped Vercel Hobby inference bundle size (< 250 MB)
+        shell: bash
+        run: |
+          pip install --quiet --target /tmp/vercel_bundle -r requirements.txt
+          python - <<'PY'
+          from pathlib import Path
+          from src.config import MAX_VERCEL_BUNDLE_MB
+
+          root = Path("/tmp/vercel_bundle")
+          total_bytes = 0
+          top_sizes = {}
+          for p in root.rglob("*"):
+              if p.is_file():
+                  sz = p.stat().st_size
+                  total_bytes += sz
+                  top = p.relative_to(root).parts[0]
+                  top_sizes[top] = top_sizes.get(top, 0) + sz
+
+          total_mb = total_bytes / (1024 * 1024)
+          print(f"Total unzipped inference dependencies: {total_mb:.2f} MB (limit {MAX_VERCEL_BUNDLE_MB:.0f} MB)")
+          for name, sz in sorted(top_sizes.items(), key=lambda kv: kv[1], reverse=True)[:10]:
+              print(f"  {name}: {sz / (1024 * 1024):.2f} MB")
+
+          if total_mb >= MAX_VERCEL_BUNDLE_MB:
+              raise SystemExit(f"Bundle size {total_mb:.2f} MB exceeds {MAX_VERCEL_BUNDLE_MB:.0f} MB Vercel Hobby limit.")
+          PY
+
+      - name: Install training and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-train.txt -r requirements-dev.txt
+
+      - name: Lint with ruff
+        run: python -m ruff check src tests
+
+      - name: Run pytest suite
+        run: python -m pytest -v
