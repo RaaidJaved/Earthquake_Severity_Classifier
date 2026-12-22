@@ -6,9 +6,9 @@ Automated, tracked scikit-learn ML pipeline and serverless FastAPI inference app
 
 | Stage | Owner Scope | Status |
 | :--- | :--- | :--- |
-| **M1 — Data Pipeline, Leakage Guard & CI** | `src/config.py`, `src/data/`, `tests/conftest.py`, `tests/test_data.py`, `.github/workflows/ci.yml` | Complete (Gate 1 passed on local snapshot) |
-| **M2 — Modeling, Optuna HPO & F2 Thresholding** | `src/modeling/`, `tests/test_modeling.py` | Next |
-| **M3 — Evaluation, Databricks MLflow & Export** | `src/tracking/`, `train.py`, `tests/test_tracking.py` | Pending |
+| **M1 — Data Pipeline & Leakage Guard** | `src/config.py`, `src/data/`, `tests/conftest.py`, `tests/test_data.py` | Complete (Gate 1 passed on local snapshot) |
+| **M2 — Modeling, Optuna HPO & F2 Thresholding** | `src/modeling/`, `tests/test_modeling.py` | Complete (Gate 2 passed on local snapshot CV) |
+| **M3 — Evaluation, Databricks MLflow & Export** | `src/tracking/`, `train.py`, `tests/test_tracking.py` | Next |
 | **M4 — FastAPI App, Interactive UI & Vercel Deploy** | `src/serving/`, `main.py`, `static/`, `tests/test_api.py` | Pending |
 
 ## Architecture Overview
@@ -25,7 +25,7 @@ flowchart LR
 ### Vercel Hobby Dependency Firewall
 - `src/config.py` imports **only Python standard library modules** at import time so inference never pulls in training dependencies.
 - `requirements.txt` contains strictly inference-only packages (`fastapi`, `pydantic`, `scikit-learn`, `numpy`, `joblib`) pinned identically to `requirements-train.txt`.
-- GitHub Actions CI enforces both the package allowlist and an unzipped bundle size limit strictly below **250 MB**.
+- Runtime dependency allowlist (`INFERENCE_ALLOWED_PACKAGES`), banned-package list (`INFERENCE_BANNED_PACKAGES`), and artifact size cap (`15 MB`) live in `src/config.py` so the deployed Vercel Hobby bundle stays strictly below **250 MB**.
 
 ## Data Contract & Project 1 Schema Mapping
 
@@ -49,7 +49,8 @@ Source table: `earthquakes` (read via `DATABASE_URL`, with automatic `sslmode=re
 ## Cross-Team Handoff Contracts
 
 1. **M1 -> M2/M3 (`DatasetBundle`):** `X_train`, `X_test` (`(n, 7)` `float64` NumPy arrays in `FEATURE_ORDER`), `y_train`, `y_test` (`int64`), `train_times`, `test_times`, `train_ids`, `test_ids`, `cv_splitter` (`TimeSeriesSplit`), `fold_audits`, `dataset_sha256`, `split_summary`, `feature_stats` (train-only quantiles & missingness), `drift_report`, and `quality_report`.
-2. **M3 -> M4 (`models/model_metadata.json`):** Required top-level keys frozen in `src/config.py` (`METADATA_KEYS`), including uncalibrated `score_label` ("Model Risk Score"), `decision_threshold`, `feature_stats`, `models_comparison`, and `plot_data`.
+2. **M2 -> M3 (`ModelRunResult` / `ModelSelectionResult`):** Tuned `TunedThresholdClassifierCV`, refitted `raw_estimator`, `best_params`, `best_threshold`, `cv_pr_auc_mean`, `cv_pr_auc_std`, `cv_fold_scores`, `cv_best_f2`, OOF `0.50` vs F2-tuned metrics, `threshold_curve`, and `trials_records` (for `optuna_trials.csv` and Databricks MLflow).
+3. **M3 -> M4 (`models/model_metadata.json`):** Required top-level keys frozen in `src/config.py` (`METADATA_KEYS`), including uncalibrated `score_label` ("Model Risk Score"), `decision_threshold`, `feature_stats`, `models_comparison`, and `plot_data`.
 
 ## Local Setup & Running Tests
 
@@ -72,4 +73,17 @@ Verified against Project 1's local 30-day `earthquakes.db` snapshot (re-verify a
   - Zero boundary timestamp overlap and zero ID overlap
 - **4-fold `TimeSeriesSplit` validation positives:** `41`, `12`, `35`, `59` (all folds >= `5` minimum)
 - **Audited data findings:** `2` duplicate timestamps (broken deterministically by `id`), `285` valid negative depths retained, `9` events with `nst == 0`, `0` Null-Island coordinates, sparse train missingness (`gap: 1`, `dmin: 2`)
-- **Automated tests:** `38 passed` offline (`python -m pytest -v`)
+- **Automated tests:** `47 passed` offline (`python -m pytest -v`)
+
+## Gate 2 Verification Summary (M2 Local Snapshot CV — Zero Test Peeking)
+
+Verified strictly on the 80% chronological training split (`8,020` rows, `163` positive, **`2.03%`** base rate) with 4-fold `TimeSeriesSplit` and `12` seeded Optuna trials per model:
+
+| Model | Mean CV PR-AUC | Lift vs Base Rate | Best Cutoff | OOF Recall (`0.50` -> F2) | OOF Precision (F2) | OOF F2 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`HistGradientBoostingClassifier` (Winner)** | **`0.6426 ± 0.0162`** | **`31.6×`** | **`0.0299`** | `32.7%` -> **`79.6%`** | `44.0%` | **`0.6850`** |
+| `LogisticRegression` (Baseline) | `0.5547 ± 0.0471` | `27.3×` | `0.0504` | `18.4%` -> `81.6%` | `36.6%` | `0.6550` |
+
+- **Winner OOF confusion counts (F2 vs default `0.50`):** missed events (`FN`) dropped from **`99`** down to **`30`** (`TP: 48 -> 117`, `FP: 11 -> 149`, `TN: 6,258 -> 6,120`).
+- **Serialized artifact size:** **`0.136 MB`** (`clf.joblib`, well under the `15 MB` cap).
+- **20% test set status:** Untouched during M2; reserved for single-touch evaluation and Databricks MLflow logging in M3.
